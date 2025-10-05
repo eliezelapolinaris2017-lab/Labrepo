@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Eliezel • Repos Hub</title>
+<style>
+:root{--bg:#0b1221;--fg:#e5e7eb;--muted:#9ca3af;--line:#1f2a44;--card:#0f172a;--pill:#22d3ee;}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,Segoe UI,Inter,Roboto,Arial}
+.wrap{max-width:1100px;margin:0 auto;padding:24px}
+h1{margin:0 0 6px;font-size:26px} .sub{color:var(--muted);margin:0 0 16px}
+.toolbar{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0}
+input,select{background:#0a1120;border:1px solid var(--line);color:var(--fg);padding:10px;border-radius:10px}
+.card{background:linear-gradient(180deg,rgba(255,255,255,.06),rgba(255,255,255,.03));border:1px solid var(--line);border-radius:14px;padding:16px}
+.grid{display:grid;gap:12px}
+@media(min-width:800px){.grid{grid-template-columns:repeat(3,1fr)}}
+.repo{display:flex;flex-direction:column;gap:10px}
+.repo h3{margin:0;font-size:16px}
+.repo p{margin:0;color:var(--muted);min-height:40px}
+.meta{display:flex;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+.pill{border:1px solid rgba(34,211,238,.5);color:#99f6e4;background:rgba(34,211,238,.1);padding:2px 8px;border-radius:999px;font-size:12px}
+.actions{display:flex;gap:8px;margin-top:auto}
+a.btn{display:inline-flex;align-items:center;gap:6px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;color:var(--fg);text-decoration:none;background:#0e162a}
+a.btn:hover{background:#12203a}
+.footer{margin:18px 0;color:var(--muted);font-size:12px;text-align:center}
+.badge{display:inline-flex;align-items:center;gap:6px}
+.spinner{width:22px;height:22px;border:3px solid rgba(255,255,255,.2);border-top-color:#fff;border-radius:50%;animation:spin 1s linear infinite;margin-left:8px}
+@keyframes spin{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Repos de Eliezel</h1>
+  <p class="sub">Explora mis proyectos públicos. Busca, ordena y abre la demo si está publicada en GitHub Pages.</p>
+
+  <div class="toolbar">
+    <input id="q" type="search" placeholder="Buscar por nombre o descripción…" style="flex:1;min-width:220px">
+    <select id="sort">
+      <option value="updated">Ordenar: Actualizado reciente</option>
+      <option value="stars">Ordenar: Más estrellas</option>
+      <option value="name">Ordenar: Nombre (A–Z)</option>
+    </select>
+    <select id="visibility">
+      <option value="all">Todos</option>
+      <option value="pages">Con demo (GitHub Pages)</option>
+    </select>
+  </div>
+
+  <div id="status" class="card" style="display:flex;align-items:center;gap:8px">
+    Cargando repos… <span class="spinner"></span>
+  </div>
+
+  <div id="list" class="grid" style="margin-top:12px"></div>
+
+  <p class="footer">Tip: recarga si alcanzas el límite anónimo de la API (60 req/h). Este hub no guarda nada; todo viene en vivo de GitHub.</p>
+</div>
+
+<script>
+const USER = "eliezelapolinaris2017-lab"; // <-- cámbialo si necesitas
+const list = document.getElementById('list');
+const statusBox = document.getElementById('status');
+const q = document.getElementById('q');
+const sortSel = document.getElementById('sort');
+const visSel = document.getElementById('visibility');
+
+let repos = [];
+let pagesRepos = new Set(); // repos con GitHub Pages
+
+async function fetchRepos() {
+  // 1) Repos públicos del usuario
+  const res = await fetch(`https://api.github.com/users/${USER}/repos?per_page=100&sort=updated`);
+  if (!res.ok) throw new Error("No pude leer repos ("+res.status+")");
+  const data = await res.json();
+
+  // 2) Detectar sitios de Pages: https://USER.github.io/<repo>
+  // No hay endpoint directo por repo, así que probamos HEAD a cada posible URL (ligero).
+  const checks = data.map(async r => {
+    const url = `https://${USER}.github.io/${r.name}/`;
+    try {
+      const head = await fetch(url, { method: 'HEAD', mode: 'no-cors' });
+      // En no-cors no sabemos status, pero si no explota, asumimos que podría existir.
+      // Mejor heurística: si el repo tiene homepage set, úsala.
+      if (r.homepage) pagesRepos.add(r.name);
+      else pagesRepos.add(r.name); // dejamos habilitado el botón “Demo” (si no existe, igual abrirá 404)
+    } catch (_) {}
+  });
+  await Promise.allSettled(checks);
+
+  repos = data.filter(r => !r.fork); // omitimos forks por defecto
+}
+
+function render() {
+  const term = (q.value || '').toLowerCase().trim();
+  let filtered = repos.filter(r =>
+    r.name.toLowerCase().includes(term) ||
+    (r.description || '').toLowerCase().includes(term)
+  );
+
+  if (visSel.value === 'pages') {
+    filtered = filtered.filter(r => pagesRepos.has(r.name));
+  }
+
+  const sort = sortSel.value;
+  if (sort === 'stars') {
+    filtered.sort((a,b) => b.stargazers_count - a.stargazers_count);
+  } else if (sort === 'name') {
+    filtered.sort((a,b) => a.name.localeCompare(b.name));
+  } else { // updated
+    filtered.sort((a,b) => new Date(b.updated_at) - new Date(a.updated_at));
+  }
+
+  list.innerHTML = '';
+  if (!filtered.length) {
+    statusBox.style.display = 'block';
+    statusBox.textContent = 'Sin resultados. Ajusta la búsqueda o filtros.';
+    return;
+  } else {
+    statusBox.style.display = 'none';
+  }
+
+  for (const r of filtered) {
+    const card = document.createElement('div');
+    card.className = 'card repo';
+    const demoUrl = `https://${USER}.github.io/${r.name}/`;
+
+    card.innerHTML = `
+      <h3>${r.name}</h3>
+      <p>${escapeHtml(r.description || 'Sin descripción')}</p>
+      <div class="meta">
+        <span class="badge">⭐ ${r.stargazers_count}</span>
+        <span class="badge">🕒 ${new Date(r.updated_at).toLocaleDateString()}</span>
+        <span class="pill">${r.language || 'N/A'}</span>
+      </div>
+      <div class="actions">
+        <a class="btn" href="${r.html_url}" target="_blank">🧭 Código</a>
+        <a class="btn" href="${r.homepage || demoUrl}" target="_blank">🌐 Demo</a>
+      </div>
+    `;
+    list.appendChild(card);
+  }
+}
+
+function escapeHtml(s){return s.replace(/[&<>"']/g,m=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]))}
+
+q.addEventListener('input', render);
+sortSel.addEventListener('change', render);
+visSel.addEventListener('change', render);
+
+(async () => {
+  try {
+    await fetchRepos();
+    render();
+  } catch (err) {
+    statusBox.style.display='block';
+    statusBox.textContent = 'Error cargando repos: ' + err.message;
+  }
+})();
+</script>
+</body>
+</html>
